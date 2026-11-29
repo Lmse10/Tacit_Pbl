@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.log
+.vscode/
+node_modules/
+get_token.py
+AI_Module/get_token.py
+AI_Module/backend/test_login.py
