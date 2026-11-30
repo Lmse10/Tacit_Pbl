@@ -136,6 +136,7 @@ def update_knowledge_approval(
             detail="Unable to update knowledge approval"
         )
 
+
 @router.get("/history/{record_id}")
 def get_knowledge_history(
     record_id: str,
@@ -144,20 +145,22 @@ def get_knowledge_history(
     client = auth_data["client"]
     memberships = auth_data["memberships"]
 
-    owner_business_ids = [
+    # Get all businesses the authenticated user belongs to,
+    # regardless of whether they are an owner or successor.
+    business_ids = [
         membership["business_id"]
         for membership in memberships
-        if membership["role"] == "owner"
     ]
 
-    if not owner_business_ids:
+    if not business_ids:
         raise HTTPException(
             status_code=403,
-            detail="Only business owners can view knowledge history"
+            detail="You are not a member of any registered business"
         )
 
     try:
-        # Check whether the record belongs to the owner's business
+        # Check whether the record belongs to one of the
+        # user's businesses.
         record_response = (
             client.table("knowledge_records")
             .select("id, business_id")
@@ -173,13 +176,13 @@ def get_knowledge_history(
 
         record = record_response.data[0]
 
-        if record["business_id"] not in owner_business_ids:
+        if record["business_id"] not in business_ids:
             raise HTTPException(
                 status_code=403,
                 detail="You cannot view this business's knowledge history"
             )
 
-        # Retrieve all saved versions
+        # Retrieve all saved versions of the record.
         history_response = (
             client.table("knowledge_versions")
             .select("*")
@@ -195,6 +198,7 @@ def get_knowledge_history(
 
     except HTTPException:
         raise
+
     except Exception as error:
         print("Knowledge history error:", error)
         raise HTTPException(
