@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 import re
 from typing import Optional, Literal
@@ -44,8 +45,6 @@ class KnowledgeRecordInput(BaseModel):
     risk: Optional[str] = None
     advice: Optional[str] = None
     related_entity: Optional[str] = None
-
-    # Entities extracted by the AI member
     entities: list[EntityInput] = Field(default_factory=list)
 
 
@@ -69,13 +68,6 @@ class KnowledgeRecordUpdate(BaseModel):
 # ---------------------------------------------------------
 
 def normalize_entity_name(name: str) -> str:
-    """
-    Creates a consistent name for duplicate detection.
-
-    Example:
-    '  SUPPLIER A ' becomes 'supplier a'
-    """
-
     return re.sub(r"\s+", " ", name.strip()).casefold()
 
 
@@ -92,21 +84,52 @@ def submit_knowledge(
     client = auth_data["client"]
     memberships = auth_data["memberships"]
 
-    owner_memberships = [
+    # Allow owners and successors to submit knowledge
+    allowed_memberships = [
         membership
         for membership in memberships
-        if membership["role"] == "owner"
+        if membership["role"] in ["owner", "successor"]
     ]
 
-    if not owner_memberships:
+    if not allowed_memberships:
         raise HTTPException(
             status_code=403,
-            detail="Only business owners can submit knowledge"
+            detail="Only business owners and successors can submit knowledge"
         )
 
-    business_id = owner_memberships[0]["business_id"]
+    # Use the business associated with the authorised membership
+    business_id = allowed_memberships[0]["business_id"]
+
+    # Temporary debugging statements
+    print("DEBUG USER ID:", user.id)
+    print("DEBUG BUSINESS ID:", business_id)
+    print("DEBUG ROLE:", allowed_memberships[0]["role"])
+    print("DEBUG SUBMITTED BY:", str(user.id))
 
     try:
+        # Check whether Supabase recognises the user's permission
+        permission_check = (
+            client.rpc(
+                "can_submit_knowledge",
+                {"target_business_id": business_id}
+            )
+            .execute()
+        )
+
+        print("DEBUG RLS PERMISSION CHECK:", permission_check.data)
+
+        # Check the user ID recognised by Supabase Auth
+        auth_uid_check = (
+            client.rpc(
+                "debug_current_user_id",
+                {}
+            )
+            .execute()
+        )
+
+        print("DEBUG AUTH UID:", auth_uid_check.data)
+
+        # Insert the original knowledge source
         response = (
             client
             .table("knowledge_sources")
@@ -161,7 +184,6 @@ def create_knowledge_record(
     business_id = owner_memberships[0]["business_id"]
 
     try:
-        # 1. Confirm that the source belongs to this business.
         source_response = (
             client.table("knowledge_sources")
             .select("id")
@@ -176,7 +198,6 @@ def create_knowledge_record(
                 detail="Knowledge source not found"
             )
 
-        # 2. Prepare the knowledge record.
         record_data = record.model_dump(
             exclude={"source_id", "entities"}
         )
@@ -187,7 +208,6 @@ def create_knowledge_record(
             "verification_status": "pending"
         })
 
-        # 3. Insert the knowledge record.
         record_response = (
             client.table("knowledge_records")
             .insert(record_data)
@@ -203,18 +223,14 @@ def create_knowledge_record(
         created_record = record_response.data[0]
         record_id = created_record["id"]
 
-        # 4. Process the entities supplied by the AI member.
         linked_entities = []
 
         for entity in record.entities:
-
             normalized_name = normalize_entity_name(entity.name)
 
             if not normalized_name:
                 continue
 
-            # Check whether this entity already exists
-            # in the same business.
             existing_entity_response = (
                 client.table("business_entities")
                 .select("id")
@@ -229,7 +245,6 @@ def create_knowledge_record(
                 entity_id = existing_entity_response.data[0]["id"]
 
             else:
-                # Create a new entity if it does not exist.
                 entity_response = (
                     client.table("business_entities")
                     .insert({
@@ -252,7 +267,6 @@ def create_knowledge_record(
 
                 entity_id = entity_response.data[0]["id"]
 
-            # 5. Link the entity to the knowledge record.
             link_response = (
                 client.table("knowledge_record_entities")
                 .insert({
@@ -311,6 +325,7 @@ def get_approved_knowledge(
             .select("*")
             .in_("business_id", business_ids)
             .eq("verification_status", "approved")
+            .eq("is_revision", False)
             .order("created_at", desc=True)
             .execute()
         )
@@ -330,7 +345,7 @@ def get_approved_knowledge(
 
 
 # ---------------------------------------------------------
-# UPDATE KNOWLEDGE RECORD
+# CREATE A PENDING REVISION OF APPROVED KNOWLEDGE
 # ---------------------------------------------------------
 
 @router.put("/records/{record_id}")
@@ -340,7 +355,6 @@ def update_knowledge_record(
     auth_data: dict = Depends(get_current_user)
 ):
     client = auth_data["client"]
-    user = auth_data["user"]
     memberships = auth_data["memberships"]
 
     owner_business_ids = [
@@ -356,7 +370,6 @@ def update_knowledge_record(
         )
 
     try:
-        # Find the existing record.
         record_response = (
             client.table("knowledge_records")
             .select("*")
@@ -370,114 +383,177 @@ def update_knowledge_record(
                 detail="Knowledge record not found"
             )
 
-        old_record = record_response.data[0]
+        original_record = record_response.data[0]
+        business_id = original_record["business_id"]
 
-        if old_record["business_id"] not in owner_business_ids:
+        if business_id not in owner_business_ids:
             raise HTTPException(
                 status_code=403,
                 detail="You cannot edit this business's knowledge"
             )
 
-        # Prepare updated fields.
+        if original_record["verification_status"] != "approved":
+            raise HTTPException(
+                status_code=400,
+                detail="Only approved knowledge records can be revised"
+            )
+
+        if original_record.get("is_revision", False):
+            raise HTTPException(
+                status_code=400,
+                detail="A revision record cannot be revised directly"
+            )
+
+        pending_revision = (
+            client.table("knowledge_records")
+            .select("id")
+            .eq("parent_record_id", record_id)
+            .eq("is_revision", True)
+            .eq("verification_status", "pending")
+            .limit(1)
+            .execute()
+        )
+
+        if pending_revision.data:
+            raise HTTPException(
+                status_code=409,
+                detail="A pending revision already exists for this record"
+            )
+
         update_data = update.model_dump(
             exclude={"change_reason"},
             exclude_unset=True
         )
 
-        update_data["updated_at"] = datetime.now(
-            timezone.utc
-        ).isoformat()
+        if not update_data:
+            raise HTTPException(
+                status_code=400,
+                detail="No knowledge fields were provided for revision"
+            )
 
-        # Update the record.
-        response = (
+        revision_fields = [
+            "category",
+            "knowledge_type",
+            "title",
+            "decision",
+            "reason",
+            "condition_text",
+            "exception_text",
+            "previous_experience",
+            "risk",
+            "advice",
+            "related_entity"
+        ]
+
+        revision_data = {
+            field: original_record.get(field)
+            for field in revision_fields
+        }
+
+        revision_data.update(update_data)
+
+        revision_data.update({
+            "business_id": business_id,
+            "source_id": original_record.get("source_id"),
+            "verification_status": "pending",
+            "approved_by": None,
+            "approved_at": None,
+            "parent_record_id": record_id,
+            "is_revision": True,
+            "revision_reason": update.change_reason,
+            "updated_at": datetime.now(timezone.utc).isoformat()
+        })
+
+        revision_response = (
             client.table("knowledge_records")
-            .update(update_data)
-            .eq("id", record_id)
-            .eq("business_id", old_record["business_id"])
+            .insert(revision_data)
             .execute()
         )
 
-        if not response.data:
+        if not revision_response.data:
             raise HTTPException(
                 status_code=500,
-                detail="Knowledge record could not be updated"
+                detail="Pending revision could not be created"
             )
 
-        updated_record = response.data[0]
-
-        # Find the latest version number.
-        version_response = (
-            client.table("knowledge_versions")
-            .select("version_number")
-            .eq("knowledge_record_id", record_id)
-            .order("version_number", desc=True)
-            .limit(1)
-            .execute()
-        )
-
-        if version_response.data:
-            next_version = (
-                version_response.data[0]["version_number"] + 1
-            )
-        else:
-            next_version = 1
-
-        # Save the updated snapshot.
-        client.table("knowledge_versions").insert({
-            "knowledge_record_id": record_id,
-            "version_number": next_version,
-            "record_snapshot": updated_record,
-            "changed_by": str(user.id),
-            "change_reason": update.change_reason
-        }).execute()
+        revision = revision_response.data[0]
 
         return {
-            "message": "Knowledge record updated successfully",
-            "record": updated_record,
-            "version_number": next_version
+            "message": "Revision submitted successfully for owner approval",
+            "original_record_id": record_id,
+            "revision": revision
         }
 
     except HTTPException:
         raise
 
     except Exception as error:
-        print("Knowledge update error:", error)
+        print("Knowledge revision error:", error)
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to update knowledge record"
+            detail="Unable to submit knowledge revision"
         )
 
+
+# ---------------------------------------------------------
+# GET BUSINESS ENTITIES
+# ---------------------------------------------------------
+
 @router.get("/entities")
-def get_business_entities(auth_data: dict = Depends(get_current_user)):
+def get_business_entities(
+    auth_data: dict = Depends(get_current_user)
+):
     client = auth_data["client"]
     memberships = auth_data["memberships"]
 
-    business_ids = list({
-        membership["business_id"]
-        for membership in memberships
-    })
-
     try:
-        response = (
-            client.table("business_entities")
-            .select("*")
-            .in_("business_id", business_ids)
-            .order("created_at", desc=True)
-            .execute()
-        )
+        visible_entities = []
+
+        for membership in memberships:
+            business_id = membership["business_id"]
+            role = membership["role"]
+
+            query = (
+                client.table("business_entities")
+                .select("*")
+                .eq("business_id", business_id)
+            )
+
+            if role == "owner":
+                pass
+
+            elif role == "successor":
+                query = query.eq("verification_status", "verified")
+
+            else:
+                continue
+
+            response = (
+                query
+                .order("created_at", desc=True)
+                .execute()
+            )
+
+            visible_entities.extend(response.data or [])
 
         return {
             "message": "Business entities retrieved successfully",
-            "entities": response.data or []
+            "entities": visible_entities
         }
 
     except Exception as error:
         print("Entity retrieval error:", error)
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve business entities"
         )
+
+
+# ---------------------------------------------------------
+# VERIFY BUSINESS ENTITIES
+# ---------------------------------------------------------
 
 class EntityVerificationInput(BaseModel):
     status: Literal["verified", "rejected"]
@@ -492,7 +568,6 @@ def verify_business_entity(
     client = auth_data["client"]
     memberships = auth_data["memberships"]
 
-    # Only business owners can verify or reject entities.
     owner_business_ids = [
         membership["business_id"]
         for membership in memberships
@@ -506,7 +581,6 @@ def verify_business_entity(
         )
 
     try:
-        # Find the entity.
         entity_response = (
             client.table("business_entities")
             .select("*")
@@ -522,14 +596,12 @@ def verify_business_entity(
 
         entity = entity_response.data[0]
 
-        # Confirm that the entity belongs to the owner's business.
         if entity["business_id"] not in owner_business_ids:
             raise HTTPException(
                 status_code=403,
                 detail="You cannot modify this business's entity"
             )
 
-        # Update the verification status.
         update_response = (
             client.table("business_entities")
             .update({
@@ -550,6 +622,7 @@ def verify_business_entity(
 
     except Exception as error:
         print("Entity verification error:", error)
+
         raise HTTPException(
             status_code=500,
             detail="Unable to update entity verification status"
