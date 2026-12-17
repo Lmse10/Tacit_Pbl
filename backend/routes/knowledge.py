@@ -1,9 +1,11 @@
 
 from datetime import datetime, timezone
 import re
+from uuid import uuid4
+from pathlib import Path
 from typing import Optional, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 
 from auth import get_current_user
@@ -84,7 +86,6 @@ def submit_knowledge(
     client = auth_data["client"]
     memberships = auth_data["memberships"]
 
-    # Allow owners and successors to submit knowledge
     allowed_memberships = [
         membership
         for membership in memberships
@@ -97,17 +98,11 @@ def submit_knowledge(
             detail="Only business owners and successors can submit knowledge"
         )
 
-    # Use the business associated with the authorised membership
     business_id = allowed_memberships[0]["business_id"]
 
-    # Temporary debugging statements
-    print("DEBUG USER ID:", user.id)
-    print("DEBUG BUSINESS ID:", business_id)
-    print("DEBUG ROLE:", allowed_memberships[0]["role"])
-    print("DEBUG SUBMITTED BY:", str(user.id))
+   
 
     try:
-        # Check whether Supabase recognises the user's permission
         permission_check = (
             client.rpc(
                 "can_submit_knowledge",
@@ -118,7 +113,6 @@ def submit_knowledge(
 
         print("DEBUG RLS PERMISSION CHECK:", permission_check.data)
 
-        # Check the user ID recognised by Supabase Auth
         auth_uid_check = (
             client.rpc(
                 "debug_current_user_id",
@@ -129,7 +123,6 @@ def submit_knowledge(
 
         print("DEBUG AUTH UID:", auth_uid_check.data)
 
-        # Insert the original knowledge source
         response = (
             client
             .table("knowledge_sources")
@@ -627,3 +620,124 @@ def verify_business_entity(
             status_code=500,
             detail="Unable to update entity verification status"
         )
+
+
+# ---------------------------------------------------------
+# UPLOAD KNOWLEDGE FILE
+# ---------------------------------------------------------
+
+@router.post("/upload")
+async def upload_knowledge_file(
+    file: UploadFile = File(...),
+    auth_data: dict = Depends(get_current_user)
+):
+    MAX_FILE_SIZE = 50 * 1024 * 1024
+
+    allowed_types = {
+        "audio/mpeg": {".mp3"},
+        "audio/wav": {".wav"},
+        "audio/mp4": {".m4a", ".mp4"},
+        "audio/webm": {".webm"},
+        "application/pdf": {".pdf"}
+    }
+
+    content_type = file.content_type
+    extension = Path(file.filename or "").suffix.lower()
+
+    if content_type not in allowed_types:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type."
+        )
+
+    if extension not in allowed_types[content_type]:
+        raise HTTPException(
+            status_code=400,
+            detail="File extension does not match the supported file type."
+        )
+
+    file_bytes = await file.read(MAX_FILE_SIZE + 1)
+    await file.close()
+
+    if len(file_bytes) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail="File exceeds the 50 MB limit."
+        )
+
+    user = auth_data["user"]
+    client = auth_data["client"]
+    memberships = auth_data["memberships"]
+
+    authorised_memberships = [
+        membership for membership in memberships
+        if membership["role"] in ("owner", "successor")
+    ]
+
+    if not authorised_memberships:
+        raise HTTPException(
+            status_code=403,
+            detail="Only owners and successors can upload knowledge files."
+        )
+
+    business_id = authorised_memberships[0]["business_id"]
+    user_id = str(user.id)
+
+    folder = "audio" if content_type.startswith("audio/") else "documents"
+    source_type = "voice" if folder == "audio" else "document"
+
+    object_path = (
+        f"{business_id}/{user_id}/{folder}/{uuid4()}{extension}"
+    )
+
+    print("UPLOAD BUCKET:", "tacit-documents")
+    print("UPLOAD PATH:", object_path)
+    print("BUSINESS ID:", business_id)
+    print("USER ID:", user_id)
+
+    try:
+        client.storage.from_("tacit-documents").upload(
+            object_path,
+            file_bytes,
+            file_options={
+                "content-type": content_type,
+                "upsert": "false"
+            }
+        )
+
+        source_data = {
+            "business_id": business_id,
+            "submitted_by": user_id,
+            "source_type": source_type,
+            "raw_text": None,
+            "file_path": object_path,
+            "processing_status": "pending"
+        }
+
+        result = (
+            client.table("knowledge_sources")
+            .insert(source_data)
+            .execute()
+        )
+
+        return {
+            "message": "File uploaded successfully.",
+            "source": result.data[0] if result.data else None
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"File upload failed: {str(e)}"
+        )
+
+
+# ---------------------------------------------------------
+# TEMPORARY DEBUG IDENTITY ENDPOINT
+# ---------------------------------------------------------
+
+
+

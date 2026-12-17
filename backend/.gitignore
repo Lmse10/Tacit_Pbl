@@ -1,10 +1,7 @@
-# Python virtual environment
 venv/
 __pycache__/
 *.pyc
-
-# Environment variables and secrets
 .env
-
-# IDE files
 .vscode/
+reset_employee_password.py
+get_test_token.py

@@ -274,7 +274,8 @@ def update_knowledge_approval(
             client.table("knowledge_records")
             .update({
                 "verification_status": "approved",
-                "approved_by":UID,
+                "approved_by": user_id,
+                "approved_at": now,
                 "updated_at": now
             })
             .eq("id", record_id)
