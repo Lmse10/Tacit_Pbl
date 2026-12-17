@@ -7,14 +7,16 @@ import {
   CheckCircle2,
   Clock,
   FilePlus2,
-  MessageSquare,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
 import { approvalApi, knowledgeApi } from '../services';
 import type { BusinessEntity, KnowledgeRecord } from '../types';
+
+type ActivityFilter = 'all' | 'approved' | 'pending' | 'revisions';
 
 function formatDate(isoString: string | null): string {
   if (!isoString) return 'Unknown date';
@@ -28,11 +30,12 @@ function formatDate(isoString: string | null): string {
 }
 
 export function DashboardPage() {
-  const { activeBusiness, role, user } = useAuth();
+  const { activeBusiness, role } = useAuth();
 
   const [approvedRecords, setApprovedRecords] = useState<KnowledgeRecord[]>([]);
   const [pendingRecords, setPendingRecords] = useState<KnowledgeRecord[]>([]);
   const [entities, setEntities] = useState<BusinessEntity[]>([]);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +73,7 @@ export function DashboardPage() {
     [entities]
   );
 
-  const recentActivity = useMemo(() => {
+  const allActivity = useMemo(() => {
     const byId = new Map<string, KnowledgeRecord>();
     for (const record of [...pendingRecords, ...approvedRecords]) {
       if (!byId.has(record.id)) {
@@ -78,42 +81,53 @@ export function DashboardPage() {
       }
     }
 
-    return Array.from(byId.values())
-      .sort((a, b) => {
-        const timeA = new Date(a.updated_at || a.created_at).getTime();
-        const timeB = new Date(b.updated_at || b.created_at).getTime();
-        return timeB - timeA;
+    return Array.from(byId.values()).sort((a, b) => {
+      const timeA = new Date(a.updated_at || a.created_at).getTime();
+      const timeB = new Date(b.updated_at || b.created_at).getTime();
+      return timeB - timeA;
+    });
+  }, [approvedRecords, pendingRecords]);
+
+  const filteredActivity = useMemo(() => {
+    return allActivity
+      .filter((record) => {
+        if (activityFilter === 'approved') return record.verification_status === 'approved';
+        if (activityFilter === 'pending') return record.verification_status === 'pending';
+        if (activityFilter === 'revisions') return Boolean(record.is_revision);
+        return true;
       })
       .slice(0, 6);
-  }, [approvedRecords, pendingRecords]);
+  }, [allActivity, activityFilter]);
+
+  const entityProgressPct = entities.length
+    ? Math.round((verifiedEntitiesCount / entities.length) * 100)
+    : 0;
 
   return (
     <AppShell title="Dashboard">
       <div className="dashboard-stack">
-        {/* Hero / Business Header */}
-        <section className="card dashboard-hero">
-          <div>
-            <h2 className="dashboard-hero-title">
-              {activeBusiness ? activeBusiness.name : 'Your Business Workspace'}
-            </h2>
-            <div className="dashboard-hero-meta">
+        {/* Welcome Banner */}
+        <section className="card dashboard-welcome-card">
+          <div className="dashboard-welcome-main">
+            <div className="dashboard-welcome-top">
+              <h2 className="dashboard-hero-title">
+                {activeBusiness ? activeBusiness.name : 'Your Business Workspace'}
+              </h2>
               {role && <span className="role-badge">{role}</span>}
-              {activeBusiness?.business_type && (
-                <span>{activeBusiness.business_type}</span>
-              )}
-              {user?.email && <span>Signed in as {user.email}</span>}
             </div>
             {activeBusiness?.description && (
-              <p
-                style={{
-                  margin: '10px 0 0',
-                  color: 'var(--text-secondary)',
-                  fontSize: '0.9rem',
-                }}
-              >
-                {activeBusiness.description}
-              </p>
+              <p className="dashboard-welcome-desc">{activeBusiness.description}</p>
             )}
+            <div className="dashboard-status-pills">
+              <span className="dashboard-status-pill">
+                <span className="status-dot-violet" aria-hidden="true" />
+                Knowledge Intelligence
+              </span>
+              <span className="dashboard-status-pill">
+                <span className="status-dot-cyan" aria-hidden="true" />
+                Role-Scoped Access
+              </span>
+            </div>
           </div>
 
           <button
@@ -122,7 +136,7 @@ export function DashboardPage() {
             onClick={() => void loadDashboard()}
             disabled={loading}
           >
-            <RefreshCw size={16} />
+            <RefreshCw size={15} className={loading ? 'spin' : ''} />
             <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
         </section>
@@ -144,9 +158,9 @@ export function DashboardPage() {
           </div>
         )}
 
-        {/* Metrics Grid */}
+        {/* KPI Cards */}
         <section className="stats-grid" aria-label="Knowledge summary metrics">
-          <div className="stat-card">
+          <div className="stat-card kpi-card kpi-violet">
             <div className="stat-card-header">
               <span>Approved Knowledge</span>
               <span className="stat-icon stat-icon-indigo">
@@ -154,16 +168,27 @@ export function DashboardPage() {
               </span>
             </div>
             {loading ? (
-              <div className="skeleton-line" style={{ width: '45%', height: 32 }} />
+              <div className="skeleton-line" style={{ width: '45%', height: 34 }} />
             ) : (
               <div className="stat-value">{approvedRecords.length}</div>
             )}
-            <div className="stat-subtext">
-              Verified records available in the knowledge base
-            </div>
+            <svg
+              className="kpi-sparkline"
+              viewBox="0 0 120 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M2 20 L24 16 L46 18 L70 10 L94 12 L118 4"
+                stroke="rgba(167, 139, 250, 0.75)"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+            <div className="stat-subtext">Approved business knowledge</div>
           </div>
 
-          <div className="stat-card">
+          <div className="stat-card kpi-card kpi-amber">
             <div className="stat-card-header">
               <span>Pending Approvals</span>
               <span className="stat-icon stat-icon-amber">
@@ -171,22 +196,33 @@ export function DashboardPage() {
               </span>
             </div>
             {loading ? (
-              <div className="skeleton-line" style={{ width: '45%', height: 32 }} />
+              <div className="skeleton-line" style={{ width: '45%', height: 34 }} />
             ) : isOwner ? (
-              <div className="stat-value">{pendingRecords.length}</div>
+              <div className="kpi-value-row">
+                <div className="stat-value">{pendingRecords.length}</div>
+                {pendingRecords.length > 0 && (
+                  <span className="kpi-attention-pill">Requires Attention</span>
+                )}
+              </div>
             ) : (
               <div className="stat-value" style={{ fontSize: '1.25rem', paddingTop: 6 }}>
                 Owner only
               </div>
             )}
+            <div className="kpi-progress-track">
+              <div
+                className="kpi-progress-fill amber"
+                style={{ width: isOwner && pendingRecords.length > 0 ? '65%' : '0%' }}
+              />
+            </div>
             <div className="stat-subtext">
               {isOwner
-                ? 'New submissions and revisions awaiting review'
+                ? 'Awaiting owner review'
                 : 'Approval queue is restricted to business owners'}
             </div>
           </div>
 
-          <div className="stat-card">
+          <div className="stat-card kpi-card kpi-cyan">
             <div className="stat-card-header">
               <span>Verified Entities</span>
               <span className="stat-icon stat-icon-emerald">
@@ -194,33 +230,54 @@ export function DashboardPage() {
               </span>
             </div>
             {loading ? (
-              <div className="skeleton-line" style={{ width: '45%', height: 32 }} />
+              <div className="skeleton-line" style={{ width: '45%', height: 34 }} />
             ) : (
               <div className="stat-value">{verifiedEntitiesCount}</div>
             )}
+            <div className="kpi-progress-track">
+              <div
+                className="kpi-progress-fill cyan"
+                style={{ width: `${entityProgressPct}%` }}
+              />
+            </div>
             <div className="stat-subtext">
               {isOwner && !loading
                 ? `Out of ${entities.length} total business entities`
-                : 'Verified customers, suppliers, and products'}
+                : 'Verified business entities'}
             </div>
           </div>
         </section>
 
-        {/* Recent Activity & Navigation Shortcuts */}
+        {/* Recent Activity & Quick Shortcuts */}
         <section className="dashboard-grid">
           <div className="card">
-            <div className="section-header">
+            <div className="section-header" style={{ flexWrap: 'wrap', gap: 10 }}>
               <h3 className="section-title">Recent Knowledge Activity</h3>
-              <Link
-                to="/knowledge"
-                style={{
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  color: 'var(--accent-primary)',
-                }}
-              >
+              <Link to="/knowledge" className="dashboard-view-all">
                 View all
               </Link>
+            </div>
+
+            <div className="activity-filter-tabs" role="tablist" aria-label="Filter activity">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'approved', label: 'Approved' },
+                  { id: 'pending', label: 'Pending' },
+                  { id: 'revisions', label: 'Revisions' },
+                ] as { id: ActivityFilter; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activityFilter === tab.id}
+                  onClick={() => setActivityFilter(tab.id)}
+                  className={`activity-filter-tab ${activityFilter === tab.id ? 'active' : ''}`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
             {loading ? (
@@ -228,28 +285,29 @@ export function DashboardPage() {
                 {[1, 2, 3].map((item) => (
                   <div key={item} className="activity-item">
                     <div style={{ width: '100%' }}>
-                      <div
-                        className="skeleton-line"
-                        style={{ width: '60%', marginBottom: 8 }}
-                      />
+                      <div className="skeleton-line" style={{ width: '60%', marginBottom: 8 }} />
                       <div className="skeleton-line" style={{ width: '40%', height: 12 }} />
                     </div>
                   </div>
                 ))}
               </div>
-            ) : recentActivity.length === 0 ? (
+            ) : filteredActivity.length === 0 ? (
               <div className="empty-state">
                 <p style={{ margin: '0 0 12px' }}>
-                  No knowledge records found for this business yet.
+                  {allActivity.length === 0
+                    ? 'No knowledge records found for this business yet.'
+                    : 'No records match the selected filter.'}
                 </p>
-                <Link to="/submit" className="btn btn-primary">
-                  <FilePlus2 size={16} />
-                  <span>Submit First Knowledge</span>
-                </Link>
+                {allActivity.length === 0 && (
+                  <Link to="/submit" className="btn btn-primary">
+                    <FilePlus2 size={16} />
+                    <span>Submit First Knowledge</span>
+                  </Link>
+                )}
               </div>
             ) : (
               <div className="activity-list">
-                {recentActivity.map((record) => (
+                {filteredActivity.map((record) => (
                   <div key={record.id} className="activity-item">
                     <div className="activity-item-main">
                       <p className="activity-item-title">
@@ -257,15 +315,9 @@ export function DashboardPage() {
                       </p>
                       <div className="activity-item-meta">
                         {record.category && <span>{record.category}</span>}
-                        {record.related_entity && (
-                          <span>• {record.related_entity}</span>
-                        )}
-                        {record.is_revision && (
-                          <span className="role-badge">Revision</span>
-                        )}
-                        <span>
-                          • {formatDate(record.updated_at || record.created_at)}
-                        </span>
+                        {record.related_entity && <span>• {record.related_entity}</span>}
+                        {record.is_revision && <span className="role-badge">Revision</span>}
+                        <span>• {formatDate(record.updated_at || record.created_at)}</span>
                       </div>
                     </div>
                     <span
@@ -326,7 +378,12 @@ export function DashboardPage() {
                       <Clock size={18} />
                     </span>
                     <div>
-                      <div className="shortcut-title">Approval Queue</div>
+                      <div className="shortcut-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>Approval Queue</span>
+                        {pendingRecords.length > 0 && (
+                          <span className="sidebar-amber-badge">{pendingRecords.length}</span>
+                        )}
+                      </div>
                       <div className="shortcut-desc">
                         Review pending records and proposed revisions
                       </div>
@@ -336,10 +393,10 @@ export function DashboardPage() {
                 </Link>
               )}
 
-              <Link to="/chatbot" className="shortcut-card">
+              <Link to="/chatbot" className="shortcut-card shortcut-card-featured">
                 <div className="shortcut-left">
                   <span className="stat-icon stat-icon-indigo">
-                    <MessageSquare size={18} />
+                    <Sparkles size={18} />
                   </span>
                   <div>
                     <div className="shortcut-title">AI Chatbot</div>
@@ -348,7 +405,7 @@ export function DashboardPage() {
                     </div>
                   </div>
                 </div>
-                <ArrowRight size={16} color="var(--text-muted)" />
+                <ArrowRight size={16} color="#c4b5fd" />
               </Link>
             </div>
           </div>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { AnimatedOrb, type OrbState } from '../components/chatbot/AnimatedOrb';
 import { AppShell } from '../components/layout/AppShell';
+import { useAuth } from '../context/AuthContext';
 import { chatApi } from '../services';
 import type { ChatHistoryMessage, ChatSourceItem, RetrievedRecordMeta } from '../types';
 
@@ -21,9 +23,11 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 export function ChatbotPage() {
+  const { user, activeBusiness } = useAuth();
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [orbState, setOrbState] = useState<OrbState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -63,6 +67,7 @@ export function ChatbotPage() {
     setLastFailedQuestion(null);
     setConfirmClear(false);
     setIsLoading(true);
+    setOrbState('thinking');
 
     try {
       const res = await chatApi.ask({
@@ -90,9 +95,11 @@ export function ChatbotPage() {
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+      setOrbState('idle');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach TACIT assistant.');
       setLastFailedQuestion(trimmed);
+      setOrbState('error');
     } finally {
       setIsLoading(false);
     }
@@ -122,15 +129,23 @@ export function ChatbotPage() {
     setExpandedSources((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
   };
 
+  const effectiveOrbState: OrbState =
+    orbState === 'idle' && input.trim().length > 0 ? 'listening' : orbState;
+
   return (
     <AppShell title="AI Chatbot">
       <div className="chatbot-container">
         <div className="chatbot-header">
-          <div>
-            <h2 className="chatbot-title">TACIT AI Assistant</h2>
-            <p className="chatbot-subtitle">
-              Answers grounded strictly in your business&apos;s approved knowledge.
-            </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            {messages.length > 0 && <AnimatedOrb state={effectiveOrbState} size="sm" />}
+            <div>
+              <h2 className="chatbot-title">TACIT AI Assistant</h2>
+              <p className="chatbot-subtitle">
+                {effectiveOrbState === 'thinking'
+                  ? 'Thinking...'
+                  : 'Answers grounded strictly in your business\u2019s approved knowledge.'}
+              </p>
+            </div>
           </div>
 
           {messages.length > 0 && (
@@ -169,33 +184,35 @@ export function ChatbotPage() {
           )}
         </div>
 
-        <div className="chatbot-messages">
-          {messages.length === 0 && (
-            <div className="chatbot-empty">
-              <div className="chatbot-empty-box">
-                <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Ask anything about your business knowledge
-                </p>
-                <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                  Policies, decisions, exceptions, risks, and historical experiences.
-                </p>
-              </div>
-
-              <div className="chatbot-suggestions">
-                <span className="chatbot-suggestions-label">Suggested Questions</span>
-                {SUGGESTED_QUESTIONS.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => void sendQuestion(q, true)}
-                    className="chatbot-suggestion-btn"
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
+        {messages.length === 0 ? (
+          <div className="chatbot-landing">
+            <AnimatedOrb state={effectiveOrbState} size="lg" interactive />
+            <div>
+              <h3 className="chatbot-landing-greeting">
+                {user?.email ? `Hello, ${user.email.split('@')[0]}` : 'Welcome to TACIT AI'}
+              </h3>
+              <p className="chatbot-landing-sub">
+                Ask anything about {activeBusiness?.name ?? 'your business'}&apos;s approved
+                policies, decisions, and operational knowledge.
+              </p>
             </div>
-          )}
+
+            <div className="chatbot-suggestions" style={{ width: '100%', maxWidth: 540 }}>
+              <span className="chatbot-suggestions-label">Suggested Questions</span>
+              {SUGGESTED_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => void sendQuestion(q, true)}
+                  className="chatbot-suggestion-btn"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="chatbot-messages">
 
           {messages.map((msg) => {
             const isUser = msg.role === 'user';
@@ -325,15 +342,17 @@ export function ChatbotPage() {
 
           <div ref={messagesEndRef} />
         </div>
+        )}
 
         <form onSubmit={handleSubmit} className="chatbot-input-bar">
           <textarea
-            rows={1}
+            rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask a question... (Enter to send, Shift+Enter for new line)"
             maxLength={1500}
+            aria-label="Ask TACIT a question"
             className="chatbot-textarea"
           />
           <button
@@ -341,7 +360,7 @@ export function ChatbotPage() {
             disabled={isLoading || !input.trim()}
             className="chatbot-send-btn"
           >
-            Send
+            {isLoading ? 'Sending...' : 'Send'}
           </button>
         </form>
       </div>

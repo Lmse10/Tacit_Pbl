@@ -183,8 +183,9 @@ export function SubmitKnowledgePage() {
   return (
     <AppShell title="Submit Knowledge">
       <div className="dashboard-stack">
-        {/* Submission Form Card */}
-        <section className="card">
+        <div className="submit-workspace-grid">
+          {/* Left Column: Input Workspace */}
+          <section className="card">
           <div className="placeholder-header">
             <div>
               <h2 className="placeholder-title">Submit Business Knowledge</h2>
@@ -287,31 +288,37 @@ export function SubmitKnowledgePage() {
               <label className="form-label" htmlFor="source-type">
                 Source Type
               </label>
-              <select
-                id="source-type"
-                className="form-select"
-                value={sourceType}
-                onChange={(e) => setSourceType(e.target.value as SourceType)}
-                disabled={submitting || !canSubmit}
-              >
+              <div className="source-pill-group" role="group" aria-label="Source Type">
                 {SOURCE_TYPE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label} ({option.value})
-                  </option>
+                  <button
+                    key={option.value}
+                    type="button"
+                    disabled={submitting || !canSubmit}
+                    onClick={() => setSourceType(option.value)}
+                    className={`source-pill-btn ${sourceType === option.value ? 'active' : ''}`}
+                  >
+                    {option.label}
+                  </button>
                 ))}
-              </select>
+              </div>
               {selectedSourceOption && (
                 <span className="form-hint">{selectedSourceOption.hint}</span>
               )}
             </div>
 
             <div className="form-group">
-              <label className="form-label" htmlFor="raw-text">
-                Knowledge Text
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label className="form-label" htmlFor="raw-text">
+                  Knowledge Text
+                </label>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  {rawText.length} characters
+                </span>
+              </div>
               <textarea
                 id="raw-text"
                 className="form-textarea"
+                rows={7}
                 value={rawText}
                 onChange={(e) => {
                   setRawText(e.target.value);
@@ -358,6 +365,56 @@ export function SubmitKnowledgePage() {
             </form>
           )}
         </section>
+
+        {/* Right Column: How It Works */}
+        <aside className="card" aria-label="How knowledge capture works">
+          <h3 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 600 }}>
+            How it works
+          </h3>
+          <ol
+            style={{
+              margin: '0 0 18px',
+              paddingLeft: 18,
+              display: 'grid',
+              gap: 10,
+              fontSize: '0.86rem',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <li>
+              <strong style={{ color: 'var(--text-primary)' }}>Save source:</strong> Your
+              original note is preserved unchanged in <code>knowledge_sources</code>.
+            </li>
+            <li>
+              <strong style={{ color: 'var(--text-primary)' }}>AI extraction:</strong>{' '}
+              TACIT asks targeted follow-ups if key details are missing, then extracts
+              structured records.
+            </li>
+            <li>
+              <strong style={{ color: 'var(--text-primary)' }}>Owner review:</strong>{' '}
+              Extracted records stay <code>pending</code> until approved by the owner.
+            </li>
+          </ol>
+
+          <div
+            style={{
+              borderTop: '1px solid var(--border-subtle)',
+              paddingTop: 14,
+              fontSize: '0.83rem',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <strong style={{ display: 'block', marginBottom: 6, color: 'var(--text-primary)' }}>
+              Writing tips
+            </strong>
+            <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6 }}>
+              <li>Include specific thresholds, quantities, or timelines.</li>
+              <li>Mention exceptions and why the rule exists.</li>
+              <li>Name relevant customers, suppliers, or products clearly.</li>
+            </ul>
+          </div>
+        </aside>
+        </div>
 
         {/* Submission & Extraction Results */}
         {result && (

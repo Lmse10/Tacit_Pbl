@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { AmbientBackground } from './AmbientBackground';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
 
@@ -14,7 +15,9 @@ export function AppShell({ title, children }: AppShellProps) {
   const { businessError } = useAuth();
 
   return (
-    <div className="app-shell">
+    <>
+      <AmbientBackground />
+      <div className="app-shell">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       <div className="app-main">
@@ -33,5 +36,6 @@ export function AppShell({ title, children }: AppShellProps) {
         </main>
       </div>
     </div>
+    </>
   );
 }
