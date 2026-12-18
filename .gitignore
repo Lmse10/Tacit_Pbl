@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+frontend/.env.local
+backend/.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+supabase/.temp/
+*.wav
+get_token.py
+check_models.py
+test_*.py
