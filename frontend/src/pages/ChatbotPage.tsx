@@ -49,7 +49,7 @@ export function ChatbotPage() {
   const [audioWarning, setAudioWarning] = useState<string | null>(null);
   const [audioTranscript, setAudioTranscript] = useState('');
   const [audioReviewConfirmed, setAudioReviewConfirmed] = useState(true);
-  const [spokenLanguage, setSpokenLanguage] = useState<'kn' | 'en' | 'auto'>('auto');
+  const [spokenLanguage, setSpokenLanguage] = useState<'kn' | 'en' | 'auto'>('kn');
   const [detectedLanguage, setDetectedLanguage] = useState<'kn' | 'en' | 'mixed' | 'unknown' | null>(null);
   const [retryAudio, setRetryAudio] = useState<{ blob: Blob; filename: string } | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -213,10 +213,6 @@ export function ChatbotPage() {
     if (!trimmed || isLoading) return;
     if (audioTranscript && !audioReviewConfirmed) {
       setAudioWarning('Review the English question and confirm it before sending.');
-      return;
-    }
-    if (audioTranscript && containsKannada(trimmed)) {
-      setAudioWarning('Enter or review the question in English before sending.');
       return;
     }
 
@@ -635,7 +631,7 @@ export function ChatbotPage() {
               setInput(e.target.value);
               setAudioError(null);
               if (audioTranscript) {
-                setAudioReviewConfirmed(!containsKannada(e.target.value));
+                setAudioReviewConfirmed(true);
                 setTranslationFailed(false);
               }
             }}

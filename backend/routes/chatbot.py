@@ -166,7 +166,7 @@ def _valid_audio_signature(extension: str, audio: bytes) -> bool:
 @router.post("/audio/transcribe")
 async def transcribe_chat_audio(
     file: UploadFile = File(...),
-    language: Literal["kn", "en", "auto"] = Form("auto"),
+    language: Literal["kn", "en", "auto"] = Form("kn"),
     auth_data: dict = Depends(get_current_user),
 ):
     memberships = auth_data["memberships"]
@@ -192,6 +192,7 @@ async def transcribe_chat_audio(
             file=(f"question{extension}", audio),
             model=GROQ_WHISPER_MODEL,
             response_format="verbose_json",
+            **({"language": language} if language in {"kn", "en"} else {}),
         )
         if isinstance(transcription, str):
             original_transcript = transcription
@@ -211,6 +212,8 @@ async def transcribe_chat_audio(
         )
         actual_language = str(actual_language or "").strip().casefold()
         detected_language = resolve_audio_language(original_transcript, actual_language, language)
+        if language == "kn" and detected_language != "mixed":
+            detected_language = "kn"
         warnings = []
         if detected_language == "unknown":
             warnings.append("Speech language could not be confirmed. Review the transcript before sending.")
@@ -252,7 +255,7 @@ async def transcribe_chat_audio(
             }
 
         english_question = original_transcript
-        needs_translation = detected_language in {"kn", "mixed"}
+        needs_translation = language == "kn" or detected_language in {"kn", "mixed"}
         translation_valid = True
         translation_error = None
         if needs_translation:

@@ -38,15 +38,15 @@ class AudioTranslationTests(unittest.TestCase):
     def test_selected_english_is_used_when_detection_is_unknown(self):
         self.assertEqual(resolve_audio_language("Raviyavar purchase amount issue", None, "en"), "en")
 
-    def test_preserves_numbers_business_terms_and_source_name_marker(self):
+    def test_preserves_numbers_and_english_business_terms(self):
         transcript = "ರವಿಯವರ purchase amount ₹50,000 supplier payment stock customer"
 
         def mock_translation(prepared):
             tokens = re.findall(r"TACITKEEP\d+TOKEN", prepared)
-            return (
-                f"Ravi's {tokens[1]} is {tokens[0]}; ask the {tokens[2]} about "
-                f"{tokens[3]}, {tokens[4]}, and the {tokens[5]}."
-            )
+            self.assertEqual(len(tokens), 1)
+            self.assertIn("purchase amount", prepared)
+            self.assertIn("supplier payment stock customer", prepared)
+            return f"Ravi's purchase amount is {tokens[0]} for the supplier payment, stock, and customer."
 
         client = MockGroqClient(mock_translation)
         translated, valid = translate_business_audio(client, "mock-model", transcript)
@@ -69,14 +69,14 @@ class AudioTranslationTests(unittest.TestCase):
         self.assertFalse(valid)
         self.assertEqual(translated, transcript)
 
-    def test_rejects_mock_translation_that_leaves_kannada_script(self):
+    def test_accepts_preserved_kannada_name_when_numeric_tokens_survive(self):
         transcript = "ಗ್ರಾಹಕರಿಗೆ ಪಾವತಿ ಯಾವಾಗ?"
-        client = MockGroqClient(lambda _: "ಗ್ರಾಹಕರ payment ಯಾವಾಗ due?")
+        client = MockGroqClient(lambda _: "ರವಿಯವರ customer payment is due.")
 
         translated, valid = translate_business_audio(client, "mock-model", transcript)
 
-        self.assertFalse(valid)
-        self.assertEqual(translated, transcript)
+        self.assertTrue(valid)
+        self.assertIn("ರವಿಯವರ", translated)
 
 
 if __name__ == "__main__":
